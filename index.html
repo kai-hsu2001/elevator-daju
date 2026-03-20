@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <title>進階住宅電梯效能分析系統</title>
+    <style>
+        :root { --primary: #2c3e50; --accent: #3498db; --bg: #f8f9fa; }
+        body { font-family: "PingFang TC", "Microsoft JhengHei", sans-serif; background: var(--bg); padding: 20px; color: #333; }
+        .container { max-width: 900px; margin: auto; background: white; padding: 30px; border-radius: 15px; box-shadow: 0 10px 30px rgba(0,0,0,0.1); }
+        h2 { text-align: center; color: var(--primary); margin-bottom: 25px; border-bottom: 3px solid var(--accent); display: inline-block; width: 100%; padding-bottom: 10px; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px; margin-bottom: 20px; }
+        .field { display: flex; flex-direction: column; }
+        label { font-size: 0.9em; font-weight: bold; margin-bottom: 5px; color: #555; }
+        input, select { padding: 12px; border: 1px solid #ddd; border-radius: 8px; font-size: 15px; }
+        .elevator-card { background: #fefefe; border: 1px solid #eee; padding: 15px; border-radius: 10px; margin-bottom: 10px; display: grid; grid-template-columns: 80px 140px 1fr 50px; gap: 15px; align-items: center; }
+        .btn-add { background: #27ae60; color: white; border: none; padding: 10px 20px; border-radius: 8px; cursor: pointer; margin-bottom: 20px; }
+        .btn-del { background: #e74c3c; color: white; border: none; border-radius: 50%; width: 30px; height: 30px; cursor: pointer; }
+        .btn-calc { background: var(--primary); color: white; border: none; width: 100%; padding: 18px; border-radius: 8px; font-size: 1.2em; cursor: pointer; transition: 0.3s; }
+        .btn-calc:hover { background: #34495e; transform: translateY(-2px); }
+        #results { margin-top: 30px; display: none; border-top: 2px dashed #ccc; padding-top: 20px; }
+        .summary-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 20px; }
+        .stat-box { background: #ebf5fb; padding: 20px; border-radius: 10px; text-align: center; }
+        .stat-val { font-size: 1.8em; font-weight: bold; color: var(--primary); }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>高層住宅電梯評估系統</h2>
+    
+    <div class="grid">
+        <div class="field"><label>地上總樓層 (RF)</label><input type="number" id="top_f" value="21"></div>
+        <div class="field"><label>每層高度 (m)</label><input type="number" id="h_f" value="3.5" step="0.1"></div>
+        <div class="field"><label>每層戶數</label><input type="number" id="house" value="12"></div>
+        <div class="field"><label>地下室層數</label><input type="number" id="basement" value="4"></div>
+    </div>
+
+    <div style="display:flex; justify-content: space-between; align-items: center;">
+        <span style="font-weight:bold; color:var(--accent);">電梯配置明細：</span>
+        <button class="btn-add" onclick="addElevator()">＋ 新增電梯</button>
+    </div>
+    
+    <div id="elevator_container">
+        </div>
+    
+    <button class="btn-calc" onclick="runAnalysis()">開始執行全棟效能分析</button>
+
+    <div id="results">
+        <div id="table_area"></div>
+        <div class="summary-grid">
+            <div class="stat-box">
+                <div>系統平均等候間隔 (Interval)</div>
+                <div class="stat-val" id="res_int">--</div>
+            </div>
+            <div class="stat-box">
+                <div>五分鐘輸送能力 (HC%)</div>
+                <div class="stat-val" id="res_hc">--</div>
+            </div>
+        </div>
+        <div id="verdict" style="text-align:center; margin-top:20px; font-weight:bold; font-size:1.2em;"></div>
+    </div>
+</div>
+
+<script>
+let elevatorCount = 0;
+
+function addElevator() {
+    elevatorCount++;
+    const container = document.getElementById('elevator_container');
+    const div = document.createElement('div');
+    div.className = 'elevator-card';
+    div.id = `el_row_${elevatorCount}`;
+    div.innerHTML = `
+        <strong>梯 ${elevatorCount}</strong>
+        <select class="v_sel">
+            <option value="60">60 M/min</option>
+            <option value="90">90 M/min</option>
+            <option value="105" selected>105 M/min</option>
+            <option value="120">120 M/min</option>
+            <option value="150">150 M/min</option>
+        </select>
+        <input type="text" class="stop_p" value="B4-B1, 1-11" placeholder="例: B4-B1, 1-21">
+        <button class="btn-del" onclick="removeElevator('${div.id}')">×</button>
+    `;
+    container.appendChild(div);
+}
+
+function removeElevator(id) {
+    document.getElementById(id).remove();
+}
+
+// 解析包含 B1-B4 的樓層字串
+function parseComplexFloors(str) {
+    let floors = new Set();
+    let parts = str.toUpperCase().replace(/\s+/g, '').split(',');
+    parts.forEach(p => {
+        if(p.includes('-')) {
+            let [s, e] = p.split('-').map(item => {
+                if(item.startsWith('B')) return -parseInt(item.substring(1));
+                return parseInt(item);
+            });
+            for(let i=Math.min(s,e); i<=Math.max(s,e); i++) floors.add(i === 0 ? 0 : i); 
+        } else {
+            let val = p.startsWith('B') ? -parseInt(p.substring(1)) : parseInt(p);
+            if(!isNaN(val)) floors.add(val);
+        }
+    });
+    return Array.from(floors).sort((a,b)=>a-b);
+}
+
+function runAnalysis() {
+    const topF = parseInt(document.getElementById('top_f').value);
+    const hF = parseFloat(document.getElementById('h_f').value);
+    const house = parseInt(document.getElementById('house').value);
+    const rows = document.querySelectorAll('.elevator-card');
+    
+    if(rows.length === 0) return alert("請至少新增一台電梯");
+
+    let sum_inv_rtt = 0;
+    let total_hc_p = 0;
+    let html = '<table style="width:100%; border-collapse:collapse; margin-bottom:20px;">' +
+               '<tr style="background:#eee;"><th style="padding:10px; border:1px solid #ddd;">電梯</th><th>分速</th><th>服務範圍</th><th>RTT(秒)</th></tr>';
+
+    rows.forEach((row, i) => {
+        const v_min = parseFloat(row.querySelector('.v_sel').value);
+        const v_sec = v_min / 60;
+        const stops = parseComplexFloors(row.querySelector('.stop_p').value);
+        
+        const minF = Math.min(...stops);
+        const maxF = Math.max(...stops);
+        const travel_distance = (maxF - minF) * hF;
+        const S = stops.length - 1; // 總停靠次數(扣除出發層)
+
+        // 住宅參數: 12人份, 80%載重, 門機4s, 進出2s
+        const p = 12 * 0.8;
+        const rtt = (2 * travel_distance / v_sec) + ((S + 1) * 4.0) + (2 * p * 2.0);
+        
+        sum_inv_rtt += (1 / rtt);
+        total_hc_p += (300 * p / rtt);
+
+        html += `<tr style="text-align:center;"><td style="padding:10px; border:1px solid #ddd;">電梯 ${i+1}</td><td>${v_min}</td><td>${row.querySelector('.stop_p').value}</td><td>${rtt.toFixed(1)}</td></tr>`;
+    });
+    html += '</table>';
+
+    const system_int = 1 / sum_inv_rtt;
+    const total_pop = topF * house * 3.0; // 假設地上層每戶3人
+    const hc_percent = (total_hc_p / total_pop) * 100;
+
+    document.getElementById('table_area').innerHTML = html;
+    document.getElementById('res_int').innerText = system_int.toFixed(1) + " 秒";
+    document.getElementById('res_hc').innerText = hc_percent.toFixed(2) + " %";
+    document.getElementById('results').style.display = 'block';
+
+    const v = document.getElementById('verdict');
+    if(system_int <= 55) { v.innerText = "✅ 效能優良：配置足以應付尖峰人潮"; v.style.color = "#27ae60"; }
+    else if(system_int <= 80) { v.innerText = "⚠️ 效能普通：尖峰時段住戶需等候超過一分鐘"; v.style.color = "#f39c12"; }
+    else { v.innerText = "❌ 效能不足：建議增加電梯數量或提升分速至 150"; v.style.color = "#e74c3c"; }
+}
+
+// 初始先加兩台電梯
+addElevator(); addElevator();
+</script>
+</body>
+</html>
